@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Feuille d’observation de match</title>
-<meta name="claude:search" content="Feuille d’observation de match de football. On note les comportements collectifs et individuels avec des pads + et −, joueur par joueur. Chronomètre, score, comportements par phase de jeu, critères propres au gardien. Compte rendu en pourcentages exportable en PDF, page d’accueil avec ballon en noir et blanc, fond blanc, titres en encadrés noirs.">
+<meta name="claude:search" content="Feuille d’observation de match de football. On note les comportements collectifs et individuels avec des pads + et −, joueur par joueur. Chronomètre, score, comportements par phase de jeu, critères propres au gardien. Compte rendu en pourcentages exportable en PDF, console de pads pour saisie rapide, page d’accueil avec ballon en noir et blanc, fond blanc, titres en encadrés noirs.">
 <link href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;600&family=Barlow+Condensed:wght@700&display=swap" rel="stylesheet">
 <style>
 :root{color-scheme:light;--bg:#fff;--card:#fff;--ink:#000;--line:#999;--plus:#17803f;--minus:#c4451c;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
@@ -54,6 +54,18 @@ button{cursor:pointer}
 .p.on{background:var(--plus);color:#fff}.m.on{background:var(--minus);color:#fff}
 @media(min-width:760px){.row{grid-template-columns:300px 1fr;align-items:center}.cells{grid-template-columns:repeat(auto-fill,minmax(130px,1fr));align-items:end}}
 .actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+.wrap{max-width:960px;margin:auto;padding:12px}
+.ctitle{text-align:center;text-transform:uppercase;margin-top:16px}
+.pads2{display:grid;grid-template-columns:1fr;gap:12px}
+@media(min-width:700px){.pads2{grid-template-columns:1fr 1fr}}
+.half{display:grid;grid-template-columns:1fr 1fr;gap:8px;align-content:start}
+.half button{min-height:64px;color:#fff;font-weight:700;font-size:1.05rem;border:0;touch-action:manipulation}
+.cg{background:#0b8a45}.cr{background:#c00000}
+.overlay{position:fixed;inset:0;z-index:20;background:rgba(0,0,0,.6);display:flex;align-items:center;justify-content:center;padding:12px}
+.sheet{background:#fff;border-radius:10px;width:min(100%,520px);max-height:85vh;overflow:auto;padding:12px}
+.opts{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:10px 0}
+.opts button{min-height:52px;font-weight:600}
+.hbtn{width:100%;min-height:48px;background:#fff;color:#000;font-weight:700;margin-bottom:8px}
 textarea{width:100%;min-height:90px}
 </style>
 </head>
@@ -83,6 +95,7 @@ textarea{width:100%;min-height:90px}
 <div class="score" id="score"></div>
 </section>
 <header>
+<button id="openConsole" class="hbtn">Console</button>
 <h1>Feuille d’observation</h1>
 <div class="info">
 <input data-k="equipe" placeholder="Équipe" aria-label="Équipe">
@@ -108,6 +121,15 @@ textarea{width:100%;min-height:90px}
 <div id="sheet"></div>
 <p id="msg" role="status"></p>
 <div class="actions"><button id="pdf" style="background:#000;color:#fff">Exporter en PDF</button><button id="saveFile">Enregistrer le compte rendu</button><button id="edit">Revenir au match</button><button id="home2">Accueil</button></div>
+</div>
+<div id="console" class="wrap" hidden>
+<button id="cHome">Accueil</button>
+<h2 id="cT1" class="ctitle">Comportements collectifs</h2>
+<div id="cTeam"></div>
+<h2 class="ctitle">Comportements individuels</h2>
+<div class="pads2"><div class="half" id="cPlayPos"></div><div class="half" id="cPlayNeg"></div></div>
+<p id="cmsg" role="status"></p>
+<div class="actions"><button id="cUndo">Annuler le dernier appui</button><button id="cBack">Retour à la feuille</button></div>
 </div>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js"></script>
@@ -171,7 +193,7 @@ $('add').onclick=()=>{const id=Math.max(0,...S.players.map(p=>p.id))+1;S.players
 $('undo').onclick=()=>{const k=S.h.pop();if(k){S.c[k]--;goal(k,-1);save();render()}};
 const started=()=>S.t0||S.ms||S.h.length||S.score[0]||S.score[1]||Object.values(S.f).some(Boolean)||S.players.some(p=>p.name);
 function show(match){
-  $('report').hidden=true;$('home').hidden=match;document.querySelector('main').hidden=!match;
+  $('report').hidden=true;$('console').hidden=true;document.querySelector('main').insertBefore(board,document.querySelector('header'));$('home').hidden=match;document.querySelector('main').hidden=!match;
   $('resume').hidden=!started();scrollTo(0,0);
 }
 function refresh(){
@@ -319,6 +341,62 @@ $('pdf').onclick=async()=>{
   try{await downloads.save({filename:'compte-rendu-'+(S.f.date||'match')+'.pdf',data:makePdf()});$('msg').textContent='PDF enregistré.'}
   catch(e){$('msg').textContent='Le PDF n’a pas été enregistré. Réessaie.'}
 };
+const board=document.querySelector('.board');
+const CON_POS=[['Duels gagné','Duels','p'],['Passe réussie','Passes','p'],['Effort fait','Efforts pour le collectif','p'],['Communication','Communication','p'],['But pour nous','But','p'],['Passe décisive','Passes décisives','p'],['Arrêt du gardien','Arrêt','p']];
+const CON_NEG=[['Duels perdu','Duels','m'],['Passe manquée','Passes','m'],['Effort pas fait','Efforts pour le collectif','m'],['Communication -1','Communication','m'],['But pour eux','But pris','p']];
+function openConsole(){
+  show(true);document.querySelector('main').hidden=true;
+  buildTeam();$('console').insertBefore(board,$('cT1'));$('console').hidden=false;$('cmsg').textContent='';
+}
+function openPicker(title,options,empty,onPick){
+  const opener=document.activeElement,ov=el('div','overlay'),sheet=el('div','sheet');
+  const close=()=>{ov.remove();document.removeEventListener('keydown',esc);if(opener&&opener.focus)opener.focus({preventScroll:true})};
+  const esc=e=>{if(e.key==='Escape')close()};
+  ov.setAttribute('role','dialog');ov.setAttribute('aria-modal','true');ov.setAttribute('aria-label',title);
+  ov.onclick=e=>{if(e.target===ov)close()};
+  document.addEventListener('keydown',esc);
+  sheet.append(el('h3','',title));
+  if(options.length){
+    const g=el('div','opts');
+    options.forEach(([label,val])=>{const b=el('button','',label);b.onclick=()=>{close();onPick(val,label)};g.append(b)});
+    sheet.append(g);
+  }else sheet.append(el('p','',empty));
+  const c=el('button','','Annuler');c.onclick=close;sheet.append(c);
+  ov.append(sheet);document.body.append(ov);
+  (sheet.querySelector('.opts button')||c).focus();
+}
+function addCount(key,sign,text){
+  const k=key+':'+sign;S.c[k]=(S.c[k]||0)+1;S.h.push(k);goal(k,1);save();render();
+  $('cmsg').textContent=(sign==='p'?'+1':'\u22121')+' \u00b7 '+text;
+}
+const who=pl=>'N\u00b0 '+pl.num+(pl.name?' '+pl.name:'');
+function conBtn(host,label,cls,fn){const b=el('button',cls,label);b.onclick=fn;$(host).append(b)}
+function buildTeam(){
+  const host=$('cTeam');host.replaceChildren();
+  const g=el('div','half'),r=el('div','half');
+  Object.keys(TEAM).forEach(phase=>(S.sel[phase]||[]).forEach(x=>[['p',g,'cg'],['m',r,'cr']].forEach(([sign,box,cls])=>{
+    const b=el('button',cls,x);
+    b.setAttribute('aria-label',phase+' : '+x+' '+(sign==='p'?'+1':'\u22121'));
+    b.onclick=()=>addCount('t|'+phase+'|'+x,sign,phase+' \u00b7 '+x);
+    box.append(b);
+  })));
+  if(!g.children.length){host.append(el('p','','Aucun comportement collectif choisi. Ajoutes-en depuis la feuille.'));return}
+  const wrap=el('div','pads2');wrap.append(g,r);host.append(wrap);
+}
+[[CON_POS,'cPlayPos','cg'],[CON_NEG,'cPlayNeg','cr']].forEach(([list,host,cls])=>{
+  list.forEach(([label,crit,sign])=>{
+    conBtn(host,label,cls,()=>{
+      const pls=S.players.filter(pl=>((pl.gk??pl.id===1)?CRIT_GK:CRIT).includes(crit));
+      openPicker(label+' : quel joueur ?',pls.map(pl=>[who(pl),pl.id]),
+        'Aucun joueur concern\u00e9. Pour le gardien, coche \u00ab Gardien \u00bb sur la feuille.',
+        id=>addCount('j|'+id+'|'+crit,sign,label+' \u00b7 '+who(S.players.find(p=>p.id===id))));
+    });
+  });
+});
+$('openConsole').onclick=openConsole;
+$('cHome').onclick=()=>show(false);
+$('cBack').onclick=()=>show(true);
+$('cUndo').onclick=()=>{const had=S.h.length;$('undo').click();$('cmsg').textContent=had?'Dernier appui annul\u00e9.':'Rien \u00e0 annuler.'};
 render();score();clock();show(false);
 </script>
 </body>
