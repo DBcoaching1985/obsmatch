@@ -120,7 +120,7 @@ textarea{width:100%;min-height:90px}
 <div id="report" hidden style="max-width:960px;margin:auto;padding:12px">
 <div id="sheet"></div>
 <p id="msg" role="status"></p>
-<div class="actions"><button id="pdf" style="background:#000;color:#fff">Exporter en PDF</button><button id="saveFile">Enregistrer le compte rendu</button><button id="edit">Revenir au match</button><button id="home2">Accueil</button></div>
+<div class="actions"><button id="toTact" style="background:#000;color:#fff;width:100%;min-height:52px">Envoyer à Tactileague</button><button id="pdf" style="background:#000;color:#fff">Exporter en PDF</button><button id="saveFile">Enregistrer le compte rendu</button><button id="edit">Revenir au match</button><button id="home2">Accueil</button></div>
 </div>
 <div id="console" class="wrap" hidden>
 <button id="cHome">Accueil</button>
@@ -200,7 +200,7 @@ function refresh(){
   document.querySelectorAll('[data-k]').forEach(i=>i.value=S.f[i.dataset.k]||'');
   save();render();score();clock();
 }
-function clearMatch(){S.c={};S.h=[];S.score=[0,0];S.ms=0;S.t0=0;S.f={equipe:S.f.equipe||''}}
+function clearMatch(){S.c={};S.h=[];S.score=[0,0];S.ms=0;S.t0=0;S.matchId='';S.f={equipe:S.f.equipe||''}}
 function confirmTap(id,needed,action){
   const b=$(id),label=b.textContent;let t;
   const off=()=>{clearTimeout(t);t=0;b.textContent=label};
@@ -397,7 +397,78 @@ $('openConsole').onclick=openConsole;
 $('cHome').onclick=()=>show(false);
 $('cBack').onclick=()=>show(true);
 $('cUndo').onclick=()=>{const had=S.h.length;$('undo').click();$('cmsg').textContent=had?'Dernier appui annul\u00e9.':'Rien \u00e0 annuler.'};
+/* ---------- Retour du rapport vers Tactileague ----------
+   « Envoyer à Tactileague » (écran du compte rendu) rouvre Tactileague avec, après le « # » de l'adresse (jamais envoyé à
+   un serveur), les résultats : score, durée, observateur, notes, comportements collectifs (+/−) et joueur par joueur.
+   Tactileague le range dans le match d'origine (ou demande à quel match le rattacher). */
+const TACTILEAGUE_URL='https://tactileague.github.io/tactileague/';
+function jsonToB64url(obj){
+  const bytes=new TextEncoder().encode(JSON.stringify(obj));let bin='';
+  for(let i=0;i<bytes.length;i+=0x8000)bin+=String.fromCharCode.apply(null,bytes.subarray(i,i+0x8000));
+  return btoa(bin).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
+}
+function buildReturn(){
+  const f=S.f,collectif={};
+  Object.entries(TEAM).forEach(([ph,list])=>{
+    const rows=list.filter(x=>(S.sel[ph]||[]).includes(x)||get('t|'+ph+'|'+x,'p')||get('t|'+ph+'|'+x,'m')).map(x=>[x,get('t|'+ph+'|'+x,'p'),get('t|'+ph+'|'+x,'m')]);
+    if(rows.length)collectif[ph]=rows;
+  });
+  const joueurs=S.players.map(pl=>{
+    const gk=pl.gk??pl.id===1,list=gk?CRIT_GK:CRIT;
+    const c=list.map(x=>[x,get('j|'+pl.id+'|'+x,'p'),get('j|'+pl.id+'|'+x,'m')]);
+    if(!pl.name&&!c.some(r=>r[1]||r[2]))return null;
+    const o={num:pl.num,nom:pl.name,gk:!!gk,c};if(pl.tid)o.tid=pl.tid;return o;
+  }).filter(Boolean);
+  const s=Math.floor(elapsed()/1000);
+  return {v:1,source:'obsmatch',matchId:S.matchId||'',equipe:f.equipe||'',adversaire:f.adversaire||'',date:f.date||'',observateur:f.observateur||'',
+    duree:String(Math.floor(s/60)).padStart(2,'0')+':'+String(s%60).padStart(2,'0'),score:[S.score[0],S.score[1]],notes:(f.notes||'').slice(0,3000),collectif,joueurs};
+}
+$('toTact').onclick=()=>{location.href=TACTILEAGUE_URL+'#obs='+jsonToB64url(buildReturn())};
+
+/* ---------- Réception d'un match envoyé par Tactileague ----------
+   Tactileague ouvre ce site avec l'adresse  .../obsmatch/#tactileague=<données>.
+   Les données (adversaire, date, équipe, score, joueurs et numéros) sont dans la partie après « # » : elle n'est jamais
+   envoyée à un serveur. On la lit, on prépare un nouveau match avec ces informations, puis on efface l'adresse. */
+function b64urlToJson(str){
+  const b = str.replace(/-/g,'+').replace(/_/g,'/');
+  const bin = atob(b + '='.repeat((4 - b.length % 4) % 4));
+  return JSON.parse(new TextDecoder().decode(Uint8Array.from(bin, c => c.charCodeAt(0))));
+}
+/* Des observations existent-elles déjà ? (chrono lancé, appuis notés, remarques) — le simple nom d'équipe ou d'observateur ne compte pas. */
+const hasObservations=()=>!!(S.t0||S.ms||S.h.length||(S.f.notes&&S.f.notes.trim()));
+function importFromHash(){
+  const m = /^#tactileague=([A-Za-z0-9_-]+)$/.exec(location.hash || '');
+  if(!m) return false;
+  const cleanUrl = () => { try{ history.replaceState(null, '', location.pathname + location.search); }catch(e){} };
+  let d;
+  try{ d = b64urlToJson(m[1]); }catch(e){ cleanUrl(); alert('Les informations reçues de Tactileague sont illisibles. Ouvrez de nouveau le site depuis le bouton « Observation ».'); return false; }
+  cleanUrl();
+  if(!d || d.v !== 1 || !Array.isArray(d.joueurs)) return false;
+  if(hasObservations() && !confirm('Un match est déjà en cours d’observation sur cet appareil.\nLe remplacer par le match envoyé par Tactileague' + (d.adversaire ? ' (contre ' + String(d.adversaire).slice(0,40) + ')' : '') + ' ?\nLes observations en cours seront effacées.')) return false;
+  const observateur = S.f.observateur || '';
+  clearMatch();
+  S.f = {
+    equipe: String(d.equipe || S.f.equipe || '').slice(0,60),
+    adversaire: String(d.adversaire || '').slice(0,60),
+    date: /^\d{4}-\d{2}-\d{2}$/.test(d.date || '') ? d.date : '',
+    observateur
+  };
+  const joueurs = d.joueurs.slice(0, 40).map((p, i) => ({
+    id: i + 1,
+    num: String((p && p.num != null && p.num !== '') ? p.num : i + 1).slice(0,3),
+    name: String((p && p.nom) || '').slice(0,60),
+    gk: !!(p && p.gk),
+    tid: (p && p.id) ? String(p.id).slice(0,40) : ''
+  }));
+  S.matchId = d.matchId ? String(d.matchId).slice(0,40) : '';
+  if(joueurs.length) S.players = joueurs;
+  if(Array.isArray(d.score) && d.score.length === 2 && d.score.every(n => Number.isInteger(n) && n >= 0 && n < 100)) S.score = [d.score[0], d.score[1]];
+  refresh(); show(true);
+  return true;
+}
 render();score();clock();show(false);
+importFromHash();
+window.addEventListener('hashchange', importFromHash);
 </script>
 </body>
 </html>
